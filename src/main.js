@@ -307,12 +307,18 @@ async function init() {
     });
   }
 
-  // Main render loop
+  // Main render loop with graceful WebGL context-loss handling
   const clock = new THREE.Clock();
   let rafId = null;
+  let contextLost = false;
 
-  if (!reducedMotion) {
+  const startLoop = () => {
+    if (reducedMotion || rafId !== null || contextLost) return;
     const tick = () => {
+      if (contextLost) {
+        rafId = null;
+        return;
+      }
       rafId = requestAnimationFrame(tick);
       const elapsed = clock.getElapsedTime();
       const res = applyScrollState(scrollState.progress, elapsed);
@@ -322,6 +328,38 @@ async function init() {
       leaderOverlay.update(headset.parts, camera, width, height, res.leaderOpacity, isMobile);
     };
     tick();
+  };
+
+  canvas.addEventListener(
+    'webglcontextlost',
+    (e) => {
+      e.preventDefault();
+      contextLost = true;
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    },
+    false
+  );
+
+  canvas.addEventListener(
+    'webglcontextrestored',
+    () => {
+      contextLost = false;
+      renderer.compile(scene, camera);
+      if (reducedMotion) {
+        const snappedIdx = Math.round(scrollState.progress * (STAGE_COUNT - 1));
+        renderStaticStage(snappedIdx);
+      } else {
+        startLoop();
+      }
+    },
+    false
+  );
+
+  if (!reducedMotion) {
+    startLoop();
   } else {
     renderStaticStage(0);
   }
